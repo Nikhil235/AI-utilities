@@ -37,6 +37,10 @@ class Settings(BaseSettings):
     opencode_max_retries: int = Field(default=2, ge=0, le=10)
     opencode_timeout_seconds: float = Field(default=60.0, gt=0)
 
+    # Optional YouTube transcript cloud bypass (recommended on Vercel/cloud hosting)
+    supadata_api_key: SecretStr | None = None
+    youtube_proxy_url: SecretStr | None = None
+
     max_input_characters: int = Field(default=100_000, ge=100)
     environment: str = "development"
     log_level: str = "INFO"

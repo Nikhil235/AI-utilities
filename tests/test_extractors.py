@@ -4,6 +4,8 @@ import httpx
 import pytest
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from youtube_transcript_api import YouTubeTranscriptApi
+from youtube_transcript_api._errors import IpBlocked
 
 from app.exceptions import ContentExtractionError
 from app.extractors import ContentExtractor, extract_single_url
@@ -177,3 +179,45 @@ async def test_ssrf_blocks_private_and_localhost_urls(blocked_url: str) -> None:
     extractor = ContentExtractor()
     with pytest.raises(ContentExtractionError, match="restricted or private"):
         await extractor.extract_from_input(blocked_url)
+
+
+async def test_youtube_uses_supadata_when_api_key_configured() -> None:
+    seen_headers: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "api.supadata.ai":
+            seen_headers.update(dict(request.headers))
+            assert request.url.params.get("text") == "true"
+            assert request.url.params.get("url") == "https://www.youtube.com/watch?v=7lCL2P8krEc"
+            return httpx.Response(200, json={"content": "Transcript fetched via Supadata."})
+        return httpx.Response(200, json={"title": "Supadata Video"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        extractor = ContentExtractor(http_client=client, supadata_api_key="test-supadata-key")
+        result = await extractor.extract_from_input("https://www.youtube.com/watch?v=7lCL2P8krEc")
+
+    assert seen_headers.get("x-api-key") == "test-supadata-key"
+    assert result.source_type == "youtube"
+    assert result.title == "Supadata Video"
+    assert result.text == "Transcript fetched via Supadata."
+
+
+async def test_youtube_ip_blocked_returns_clean_cloud_guidance(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_fetch(self: YouTubeTranscriptApi, video_id: str, **kwargs: object) -> object:
+        raise IpBlocked(video_id)
+
+    monkeypatch.setattr(YouTubeTranscriptApi, "fetch", fake_fetch)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        extractor = ContentExtractor(http_client=client)
+        with pytest.raises(ContentExtractionError) as exc_info:
+            await extractor.extract_from_input("https://www.youtube.com/watch?v=7lCL2P8krEc")
+
+    message = str(exc_info.value)
+    assert "SUPADATA_API_KEY" in message
+    assert "YOUTUBE_PROXY_URL" in message

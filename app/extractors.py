@@ -12,10 +12,13 @@ from bs4 import BeautifulSoup
 from pypdf import PdfReader
 from youtube_transcript_api import YouTubeTranscriptApi
 from youtube_transcript_api._errors import (
+    IpBlocked,
     NoTranscriptFound,
+    RequestBlocked,
     TranscriptsDisabled,
     VideoUnavailable,
 )
+from youtube_transcript_api.proxies import GenericProxyConfig
 
 from app.exceptions import ContentExtractionError
 
@@ -248,8 +251,13 @@ def _extract_html(html: str, *, url: str, max_chars: int) -> ExtractedContent:
     )
 
 
-def _fetch_youtube_transcript_sync(video_id: str) -> str:
-    api = YouTubeTranscriptApi()
+def _fetch_youtube_transcript_sync(video_id: str, proxy_url: str | None = None) -> str:
+    proxy_config = (
+        GenericProxyConfig(http_url=proxy_url, https_url=proxy_url)
+        if proxy_url
+        else None
+    )
+    api = YouTubeTranscriptApi(proxy_config=proxy_config)
     try:
         fetched = api.fetch(video_id, languages=("en", "en-US", "en-GB"))
     except NoTranscriptFound:
@@ -261,10 +269,24 @@ def _fetch_youtube_transcript_sync(video_id: str) -> str:
             fetched = first_transcript.fetch()
         except ContentExtractionError:
             raise
+        except (IpBlocked, RequestBlocked) as exc:
+            raise ContentExtractionError(
+                "YouTube blocked transcript access from this server IP (common on Vercel/cloud "
+                "hosting). Set SUPADATA_API_KEY (free tier at https://supadata.ai) or "
+                "YOUTUBE_PROXY_URL in environment variables, run locally, or paste the "
+                "transcript text directly."
+            ) from exc
         except Exception as exc:
             raise ContentExtractionError(
                 "No transcript is available for this YouTube video"
             ) from exc
+    except (IpBlocked, RequestBlocked) as exc:
+        raise ContentExtractionError(
+            "YouTube blocked transcript access from this server IP (common on Vercel/cloud "
+            "hosting). Set SUPADATA_API_KEY (free tier at https://supadata.ai) or "
+            "YOUTUBE_PROXY_URL in environment variables, run locally, or paste the "
+            "transcript text directly."
+        ) from exc
     except (TranscriptsDisabled, VideoUnavailable) as exc:
         raise ContentExtractionError(
             "YouTube transcripts are disabled or unavailable for this video"
@@ -279,10 +301,6 @@ def _fetch_youtube_transcript_sync(video_id: str) -> str:
     return transcript
 
 
-async def _default_transcript_fetcher(video_id: str) -> str:
-    return await asyncio.to_thread(_fetch_youtube_transcript_sync, video_id)
-
-
 class ContentExtractor:
     """Extract readable text from plain input, YouTube links, PDFs, papers, and webpages."""
 
@@ -291,11 +309,19 @@ class ContentExtractor:
         *,
         http_client: httpx.AsyncClient | None = None,
         transcript_fetcher: TranscriptFetcher | None = None,
+        supadata_api_key: str | None = None,
+        youtube_proxy_url: str | None = None,
         max_download_bytes: int | None = None,
         timeout_seconds: float = 20.0,
     ) -> None:
         self._http_client = http_client
-        self._transcript_fetcher = transcript_fetcher or _default_transcript_fetcher
+        self._custom_transcript_fetcher = transcript_fetcher
+        self._supadata_api_key = (
+            supadata_api_key.strip() if supadata_api_key and supadata_api_key.strip() else None
+        )
+        self._youtube_proxy_url = (
+            youtube_proxy_url.strip() if youtube_proxy_url and youtube_proxy_url.strip() else None
+        )
         self._max_download_bytes = max_download_bytes
         self._timeout_seconds = timeout_seconds
 
@@ -332,8 +358,65 @@ class ContentExtractor:
             return None
         return None
 
+    async def _fetch_supadata_transcript(self, url: str) -> str:
+        assert self._supadata_api_key is not None
+        headers = {"x-api-key": self._supadata_api_key}
+        params = {"url": url, "text": "true"}
+
+        async def _perform(client: httpx.AsyncClient) -> httpx.Response:
+            return await client.get(
+                "https://api.supadata.ai/v1/transcript",
+                params=params,
+                headers=headers,
+                timeout=self._timeout_seconds,
+            )
+
+        try:
+            if self._http_client is not None:
+                resp = await _perform(self._http_client)
+            else:
+                async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
+                    resp = await _perform(client)
+        except httpx.TimeoutException as exc:
+            raise ContentExtractionError("Timed out while fetching YouTube transcript") from exc
+        except httpx.HTTPError as exc:
+            raise ContentExtractionError(f"Failed to fetch YouTube transcript: {exc}") from exc
+
+        if resp.status_code >= 400:
+            raise ContentExtractionError(
+                f"Failed to fetch YouTube transcript via Supadata (HTTP {resp.status_code})"
+            )
+
+        payload = resp.json()
+        content = payload.get("content") if isinstance(payload, dict) else None
+        if isinstance(content, str):
+            transcript = content.strip()
+        elif isinstance(content, list):
+            parts = [
+                str(item.get("text", "")).strip()
+                for item in content
+                if isinstance(item, dict) and str(item.get("text", "")).strip()
+            ]
+            transcript = " ".join(parts).strip()
+        else:
+            transcript = ""
+
+        if not transcript:
+            raise ContentExtractionError("YouTube video transcript is empty")
+        return transcript
+
     async def _extract_youtube(self, url: str, video_id: str, max_chars: int) -> ExtractedContent:
-        transcript = await self._transcript_fetcher(video_id)
+        if self._custom_transcript_fetcher is not None:
+            transcript = await self._custom_transcript_fetcher(video_id)
+        elif self._supadata_api_key is not None:
+            transcript = await self._fetch_supadata_transcript(url)
+        else:
+            transcript = await asyncio.to_thread(
+                _fetch_youtube_transcript_sync,
+                video_id,
+                self._youtube_proxy_url,
+            )
+
         title: str | None = None
         if self._http_client is not None:
             title = await self._fetch_youtube_title(self._http_client, video_id)

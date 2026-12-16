@@ -4,6 +4,7 @@ from fastapi import Depends, Header, Request
 
 from app.ai_base import AIService
 from app.config import Settings
+from app.extractors import ContentExtractor
 from app.services.code_assistant import CodeAssistant
 from app.services.summarizer import Summarizer
 from app.services.ticket_router import TicketRouter
@@ -54,7 +55,21 @@ def get_summarizer(
         if settings is not None
         else 90_000
     )
-    return Summarizer(ai, max_extracted_chars=max_chars)
+    supadata_key = (
+        settings.supadata_api_key.get_secret_value().strip()
+        if settings is not None and settings.supadata_api_key is not None
+        else None
+    )
+    proxy_url = (
+        settings.youtube_proxy_url.get_secret_value().strip()
+        if settings is not None and settings.youtube_proxy_url is not None
+        else None
+    )
+    extractor = ContentExtractor(
+        supadata_api_key=supadata_key,
+        youtube_proxy_url=proxy_url,
+    )
+    return Summarizer(ai, extractor=extractor, max_extracted_chars=max_chars)
 
 
 def get_translator(ai: AIService = Depends(get_ai_service)) -> Translator:
