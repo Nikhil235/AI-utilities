@@ -1,15 +1,13 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
 from app.dependencies import enforce_tenant_limits, get_summarizer, get_usage_tracker
-from app.exceptions import ContentExtractionError, InputTooLargeError
+from app.exceptions import ContentExtractionError
 from app.schemas.common import AIResponse
 from app.schemas.summarize import Summary, SummaryRequest, SummaryStyle
 from app.services.summarizer import Summarizer
 from app.usage import UsageTracker
 
 router = APIRouter(prefix="/v1/summarize", tags=["Summarization"])
-
-_MAX_PDF_UPLOAD_BYTES = 15_000_000
 
 
 @router.post(
@@ -47,9 +45,7 @@ async def summarize_file(
     summarizer: Summarizer = Depends(get_summarizer),
 ) -> AIResponse[Summary]:
     """Extract text from an uploaded PDF file and return a structured summary."""
-    raw_bytes = await file.read(_MAX_PDF_UPLOAD_BYTES + 1)
-    if len(raw_bytes) > _MAX_PDF_UPLOAD_BYTES:
-        raise InputTooLargeError("Uploaded PDF exceeds the 15 MB limit")
+    raw_bytes = await file.read()
     if not raw_bytes:
         raise ContentExtractionError("Uploaded PDF file is empty")
 

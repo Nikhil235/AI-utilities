@@ -20,7 +20,6 @@ from youtube_transcript_api._errors import (
 from app.exceptions import ContentExtractionError
 
 _MAX_REDIRECTS = 5
-_DEFAULT_MAX_DOWNLOAD_BYTES = 15_000_000
 _DEFAULT_USER_AGENT = (
     "Mozilla/5.0 (compatible; AIUtilitiesBot/1.0; +https://github.com/ai-utilities)"
 )
@@ -292,7 +291,7 @@ class ContentExtractor:
         *,
         http_client: httpx.AsyncClient | None = None,
         transcript_fetcher: TranscriptFetcher | None = None,
-        max_download_bytes: int = _DEFAULT_MAX_DOWNLOAD_BYTES,
+        max_download_bytes: int | None = None,
         timeout_seconds: float = 20.0,
     ) -> None:
         self._http_client = http_client
@@ -379,9 +378,12 @@ class ContentExtractor:
                     total = 0
                     async for chunk in resp.aiter_bytes():
                         total += len(chunk)
-                        if total > self._max_download_bytes:
+                        if (
+                            self._max_download_bytes is not None
+                            and total > self._max_download_bytes
+                        ):
                             raise ContentExtractionError(
-                                "Remote file exceeds maximum allowed download size (15 MB)"
+                                "Remote file exceeds maximum allowed download size"
                             )
                         chunks.append(chunk)
                     content_type = resp.headers.get("content-type", "").lower()
