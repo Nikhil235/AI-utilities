@@ -3,6 +3,7 @@ from typing import cast
 from fastapi import Depends, Header, Request
 
 from app.ai_base import AIService
+from app.config import Settings
 from app.services.code_assistant import CodeAssistant
 from app.services.summarizer import Summarizer
 from app.services.ticket_router import TicketRouter
@@ -42,9 +43,18 @@ def get_ai_service(request: Request) -> AIService:
     return cast(AIService, request.app.state.ai_service)
 
 
-def get_summarizer(ai: AIService = Depends(get_ai_service)) -> Summarizer:
-    """Construct a Summarizer wired to the shared AIService."""
-    return Summarizer(ai)
+def get_summarizer(
+    request: Request,
+    ai: AIService = Depends(get_ai_service),
+) -> Summarizer:
+    """Construct a Summarizer wired to the shared AIService and configured input budget."""
+    settings: Settings | None = getattr(request.app.state, "settings", None)
+    max_chars = (
+        max(1_000, min(90_000, settings.max_input_characters - 2_000))
+        if settings is not None
+        else 90_000
+    )
+    return Summarizer(ai, max_extracted_chars=max_chars)
 
 
 def get_translator(ai: AIService = Depends(get_ai_service)) -> Translator:

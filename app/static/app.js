@@ -167,6 +167,10 @@
       const topics = Array.isArray(data.topics) ? data.topics : [];
       const confidencePct = Math.round(Number(data.confidence ?? 0) * 100);
 
+      const sourceType = data.source_type || 'text';
+      const sourceUrl = data.source_url || '';
+      const isHttpSource = /^https?:\/\//i.test(sourceUrl);
+
       html = `
         <div class="result-section">
           <span class="result-label">Title</span>
@@ -194,6 +198,13 @@
           <div class="meta-box">
             <span class="result-label">Confidence</span>
             <span class="meta-val">${confidencePct}%</span>
+          </div>
+          <div class="meta-box">
+            <span class="result-label">Source</span>
+            <div class="tag-row">
+              <span class="tag">${esc(sourceType)}</span>
+              ${sourceUrl ? (isHttpSource ? `<a class="tag" href="${esc(sourceUrl)}" target="_blank" rel="noopener noreferrer">Open link</a>` : `<span class="tag">${esc(sourceUrl)}</span>`) : ''}
+            </div>
           </div>
         </div>
       `;
@@ -446,7 +457,7 @@
     const panel = document.querySelector(`.tool-fields[data-panel="${activeTool}"]`);
     if (panel) {
       panel
-        .querySelectorAll('textarea, input[type="text"], input[type="number"]')
+        .querySelectorAll('textarea, input[type="text"], input[type="number"], input[type="file"]')
         .forEach((el) => {
           el.value = '';
         });
@@ -481,63 +492,82 @@
     currentError = null;
 
     const tenantId = $('tenantIdInput').value.trim();
-    const headers = { 'Content-Type': 'application/json' };
+    const sumFileEl = $('sumFile');
+    const selectedFile = activeTool === 'summarize' && sumFileEl && sumFileEl.files
+      ? sumFileEl.files[0]
+      : null;
+
+    let fetchUrl = TOOL_META[activeTool].path;
+    const headers = {};
     if (tenantId) headers['X-Tenant-ID'] = tenantId;
 
-    let body = {};
-    if (activeTool === 'summarize') {
-      body = {
-        text: $('sumText').value,
-        style: $('sumStyle').value,
-        max_bullet_points: Number($('sumBullets').value),
-        include_action_items: $('sumActions').checked,
-      };
-    } else if (activeTool === 'translate') {
-      const glossary = {};
-      document.querySelectorAll('#glossaryList .glossary-row').forEach((r) => {
-        const k = r.querySelector('.glossary-key').value.trim();
-        const v = r.querySelector('.glossary-val').value.trim();
-        if (k && v) glossary[k] = v;
-      });
-      body = {
-        text: $('trText').value,
-        target_language: $('trTarget').value,
-        source_language: $('trSource').value.trim() || null,
-        formality: $('trFormality').value,
-        preserve_formatting: $('trPreserve').checked,
-        glossary,
-      };
-    } else if (activeTool === 'tone') {
-      body = {
-        text: $('toneText').value,
-        target_tone: $('toneTarget').value,
-        audience: $('toneAudience').value.trim() || null,
-        max_words: $('toneMaxWords').value ? Number($('toneMaxWords').value) : null,
-        preserve_facts: $('tonePreserve').checked,
-      };
-    } else if (activeTool === 'tickets') {
-      body = {
-        subject: $('tkSubject').value,
-        body: $('tkBody').value,
-        customer_plan: $('tkPlan').value.trim() || null,
-        customer_is_enterprise: $('tkEnterprise').checked,
-      };
-    } else if (activeTool === 'code') {
-      body = {
-        task: $('codeTask').value,
-        language: $('codeLang').value,
-        instructions: $('codeInstructions').value,
-        code: $('codeExisting').value.trim() ? $('codeExisting').value : null,
-        error_message: $('codeError').value.trim() || null,
-        target_python_version: $('codePyVer').value.trim() || null,
-      };
+    let fetchBody;
+    if (selectedFile) {
+      fetchUrl = '/v1/summarize/file';
+      const formData = new FormData();
+      formData.append('file', selectedFile);
+      formData.append('style', $('sumStyle').value);
+      formData.append('max_bullet_points', String($('sumBullets').value));
+      formData.append('include_action_items', String($('sumActions').checked));
+      fetchBody = formData;
+    } else {
+      headers['Content-Type'] = 'application/json';
+      let body = {};
+      if (activeTool === 'summarize') {
+        body = {
+          text: $('sumText').value,
+          style: $('sumStyle').value,
+          max_bullet_points: Number($('sumBullets').value),
+          include_action_items: $('sumActions').checked,
+        };
+      } else if (activeTool === 'translate') {
+        const glossary = {};
+        document.querySelectorAll('#glossaryList .glossary-row').forEach((r) => {
+          const k = r.querySelector('.glossary-key').value.trim();
+          const v = r.querySelector('.glossary-val').value.trim();
+          if (k && v) glossary[k] = v;
+        });
+        body = {
+          text: $('trText').value,
+          target_language: $('trTarget').value,
+          source_language: $('trSource').value.trim() || null,
+          formality: $('trFormality').value,
+          preserve_formatting: $('trPreserve').checked,
+          glossary,
+        };
+      } else if (activeTool === 'tone') {
+        body = {
+          text: $('toneText').value,
+          target_tone: $('toneTarget').value,
+          audience: $('toneAudience').value.trim() || null,
+          max_words: $('toneMaxWords').value ? Number($('toneMaxWords').value) : null,
+          preserve_facts: $('tonePreserve').checked,
+        };
+      } else if (activeTool === 'tickets') {
+        body = {
+          subject: $('tkSubject').value,
+          body: $('tkBody').value,
+          customer_plan: $('tkPlan').value.trim() || null,
+          customer_is_enterprise: $('tkEnterprise').checked,
+        };
+      } else if (activeTool === 'code') {
+        body = {
+          task: $('codeTask').value,
+          language: $('codeLang').value,
+          instructions: $('codeInstructions').value,
+          code: $('codeExisting').value.trim() ? $('codeExisting').value : null,
+          error_message: $('codeError').value.trim() || null,
+          target_python_version: $('codePyVer').value.trim() || null,
+        };
+      }
+      fetchBody = JSON.stringify(body);
     }
 
     try {
-      const res = await fetch(TOOL_META[activeTool].path, {
+      const res = await fetch(fetchUrl, {
         method: 'POST',
         headers,
-        body: JSON.stringify(body),
+        body: fetchBody,
       });
       const json = await res.json().catch(() => null);
       if (res.ok && json) {

@@ -18,7 +18,7 @@ from app.dependencies import (
 )
 from app.main import app
 from app.schemas.code import CodeAssistance, CodeRequest
-from app.schemas.summarize import Summary, SummaryRequest
+from app.schemas.summarize import Summary, SummaryRequest, SummaryStyle
 from app.schemas.tickets import Department, Priority, TicketClassification, TicketRequest
 from app.schemas.tone import ToneRequest, ToneRewrite
 from app.schemas.translate import Translation, TranslationRequest
@@ -69,6 +69,32 @@ class FakeSummarizer:
             input_tokens=120,
             output_tokens=45,
             total_tokens=165,
+            model="opencode/deepseek-v4.1-flash-free",
+        )
+
+    async def summarize_pdf(
+        self,
+        pdf_bytes: bytes,
+        *,
+        filename: str,
+        style: SummaryStyle,
+        max_bullet_points: int,
+        include_action_items: bool,
+    ) -> AIResult[Summary]:
+        return AIResult(
+            data=Summary(
+                title=f"PDF: {filename}",
+                summary="A concise PDF summary.",
+                key_points=["PDF point one"],
+                action_items=[] if not include_action_items else ["Review PDF"],
+                topics=["pdf"],
+                confidence=0.95,
+                source_type="pdf",
+                source_url=filename,
+            ),
+            input_tokens=150,
+            output_tokens=50,
+            total_tokens=200,
             model="opencode/deepseek-v4.1-flash-free",
         )
 

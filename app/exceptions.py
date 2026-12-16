@@ -17,6 +17,13 @@ class InputTooLargeError(AIUtilityError):
     detail = "Input exceeds the allowed size"
 
 
+class ContentExtractionError(AIUtilityError):
+    """Raised when extracting readable text from a URL or uploaded file fails."""
+
+    status_code = 422
+    detail = "Failed to extract content from the provided source"
+
+
 class ModelOutputError(AIUtilityError):
     """Raised when the model returns empty or unparseable structured output."""
 

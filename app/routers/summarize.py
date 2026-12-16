@@ -1,19 +1,22 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
 from app.dependencies import enforce_tenant_limits, get_summarizer, get_usage_tracker
+from app.exceptions import ContentExtractionError, InputTooLargeError
 from app.schemas.common import AIResponse
-from app.schemas.summarize import Summary, SummaryRequest
+from app.schemas.summarize import Summary, SummaryRequest, SummaryStyle
 from app.services.summarizer import Summarizer
 from app.usage import UsageTracker
 
 router = APIRouter(prefix="/v1/summarize", tags=["Summarization"])
+
+_MAX_PDF_UPLOAD_BYTES = 15_000_000
 
 
 @router.post(
     "",
     response_model=AIResponse[Summary],
     status_code=status.HTTP_200_OK,
-    summary="Summarize a document, article, or conversation",
+    summary="Summarize text, YouTube videos, research papers, blogs, or PDF links",
 )
 async def summarize(
     request: SummaryRequest,
@@ -21,8 +24,51 @@ async def summarize(
     tracker: UsageTracker = Depends(get_usage_tracker),
     summarizer: Summarizer = Depends(get_summarizer),
 ) -> AIResponse[Summary]:
-    """Summarize text and return structured summary data with token usage."""
+    """Summarize text or URL content and return structured summary data with token usage."""
     ai_result = await summarizer.summarize(request)
+    usage = ai_result.to_usage()
+    tracker.record(tenant_id, "summarize", usage)
+    return AIResponse(result=ai_result.data, usage=usage)
+
+
+@router.post(
+    "/file",
+    response_model=AIResponse[Summary],
+    status_code=status.HTTP_200_OK,
+    summary="Extract and summarize an uploaded PDF file",
+)
+async def summarize_file(
+    file: UploadFile = File(...),
+    style: SummaryStyle = Form(default=SummaryStyle.BRIEF),
+    max_bullet_points: int = Form(default=5, ge=1, le=15),
+    include_action_items: bool = Form(default=True),
+    tenant_id: str = Depends(enforce_tenant_limits),
+    tracker: UsageTracker = Depends(get_usage_tracker),
+    summarizer: Summarizer = Depends(get_summarizer),
+) -> AIResponse[Summary]:
+    """Extract text from an uploaded PDF file and return a structured summary."""
+    raw_bytes = await file.read(_MAX_PDF_UPLOAD_BYTES + 1)
+    if len(raw_bytes) > _MAX_PDF_UPLOAD_BYTES:
+        raise InputTooLargeError("Uploaded PDF exceeds the 15 MB limit")
+    if not raw_bytes:
+        raise ContentExtractionError("Uploaded PDF file is empty")
+
+    filename = file.filename or "document.pdf"
+    content_type = (file.content_type or "").lower()
+    if not (
+        filename.lower().endswith(".pdf")
+        or content_type == "application/pdf"
+        or raw_bytes[:5] == b"%PDF-"
+    ):
+        raise ContentExtractionError("Only PDF files are supported for upload")
+
+    ai_result = await summarizer.summarize_pdf(
+        raw_bytes,
+        filename=filename,
+        style=style,
+        max_bullet_points=max_bullet_points,
+        include_action_items=include_action_items,
+    )
     usage = ai_result.to_usage()
     tracker.record(tenant_id, "summarize", usage)
     return AIResponse(result=ai_result.data, usage=usage)

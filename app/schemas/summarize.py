@@ -12,9 +12,9 @@ class SummaryStyle(StrEnum):
 
 
 class SummaryRequest(BaseModel):
-    """Request payload for document summarization."""
+    """Request payload for document or URL summarization."""
 
-    text: str = Field(min_length=50, max_length=100_000)
+    text: str = Field(min_length=1, max_length=100_000)
     style: SummaryStyle = SummaryStyle.BRIEF
     max_bullet_points: int = Field(default=5, ge=1, le=15)
     include_action_items: bool = True
@@ -37,3 +37,5 @@ class Summary(BaseModel):
     action_items: list[str] = Field(default_factory=list, max_length=15)
     topics: list[str] = Field(default_factory=list, max_length=10)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
+    source_type: str = "text"
+    source_url: str | None = None
