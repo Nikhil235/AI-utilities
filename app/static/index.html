@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Utilities — FastAPI Workbench</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg-page: #ffffff;
+    --bg-panel: #f8f8f8;
+    --bg-card: #fcfcfc;
+    --bg-capsule: #eeeeee;
+    --bg-dark: #000000;
+
+    --ink-strong: #080808;
+    --ink-black: #000000;
+    --ink-body: #111111;
+    --ink-muted: #777777;
+    --ink-subtle: #888888;
+    --ink-line-num: #999999;
+    --ink-icon: #aaaaaa;
+
+    --border-light: #dddddd;
+    --border-dark: #222222;
+    --border-dark-hover: #333333;
+    --border-accent: #444444;
+    --dark-control: #555555;
+
+    --mark-ring: #171717;
+    --status-ready: #2fb344;
+    --status-glow: #4ade80;
+
+    --syn-string: #b5cea8;
+    --syn-keyword: #a3b8e8;
+    --syn-number: #d4a574;
+    --syn-null: #888888;
+
+    --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --radius-frame: 18px;
+    --radius-code: 16px;
+    --radius-card: 12px;
+    --radius-capsule: 12px;
+    --radius-pill: 28px;
+    --radius-btn-sm: 6px;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    background: var(--bg-page);
+    color: var(--ink-body);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Top Bar */
+  .topbar {
+    height: 62px;
+    background: var(--bg-page);
+    border-bottom: 1px solid var(--border-light);
+    display: flex;
+    align-items: center;
+    padding: 0 24px;
+  }
+
+  .topbar-inner {
+    width: 100%;
+    max-width: 1280px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    text-decoration: none;
+    color: var(--ink-strong);
+    flex-shrink: 0;
+  }
+
+  .brand-wordmark {
+    font-family: var(--font-sans);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+    letter-spacing: -0.8px;
+    color: var(--ink-strong);
+  }
+
+  .brand-wordmark span {
+    color: var(--border-dark);
+  }
+
+  .topbar-meta {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--ink-strong);
+  }
+
+  .ready-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--status-ready);
+    box-shadow: 0 0 8px var(--status-glow);
+    flex-shrink: 0;
+  }
+
+  .model-readout {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--ink-muted);
+    padding: 4px 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-btn-sm);
+  }
+
+  .model-readout strong {
+    color: var(--ink-strong);
+    font-weight: 700;
+  }
+
+  .tenant-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .tenant-label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+  }
+
+  .tenant-input {
+    width: 148px;
+    height: 32px;
+    padding: 0 10px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-body);
+    background: var(--bg-page);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-btn-sm);
+    outline: none;
+    transition: border-color 150ms ease;
+  }
+
+  .tenant-input:focus {
+    border-color: var(--ink-black);
+  }
+
+  .tenant-input::placeholder {
+    color: var(--ink-line-num);
+  }
+
+  /* Main Container */
+  .main {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 20px 10px 36px;
+  }
+
+  /* Tool Switcher Capsules */
+  .tool-nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 16px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .tool-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tool-capsule {
+    appearance: none;
+    border: 1px solid transparent;
+    background: var(--bg-capsule);
+    color: var(--ink-strong);
+    font-family: var(--font-mono);
+    font-size: 13.5px;
+    font-weight: 700;
+    line-height: 18px;
+    padding: 12px 18px;
+    border-radius: var(--radius-capsule);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease, transform 100ms ease;
+  }
+
+  .tool-capsule:hover {
+    border-color: var(--ink-icon);
+  }
+
+  .tool-capsule:active {
+    transform: translateY(1px);
+  }
+
+  .tool-capsule.active {
+    background: var(--ink-black);
+    color: var(--bg-page);
+    border-color: var(--ink-black);
+  }
+
+  .tool-capsule svg {
+    width: 15px;
+    height: 15px;
+    opacity: 0.7;
+  }
+
+  .tool-capsule.active svg {
+    opacity: 1;
+  }
+
+  /* Framed Workbench Panel */
+  .workbench {
+    background: var(--bg-panel);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-frame);
+    padding: 24px;
+    display: grid;
+    grid-template-columns: minmax(340px, 44%) 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+
+  /* Left Pane: Request Form */
+  .pane-request {
+    background: var(--bg-page);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-card);
+    padding: 22px;
+  }
+
+  .pane-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--border-light);
+  }
+
+  .pane-title {
+    font-family: var(--font-sans);
+    font-size: 20px;
+    line-height: 24px;
+    font-weight: 700;
+    letter-spacing: -0.6px;
+    color: var(--ink-strong);
+  }
+
+  .endpoint-tag {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    background: var(--bg-panel);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-btn-sm);
+    padding: 4px 8px;
+    white-space: nowrap;
+  }
+
+  .form-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .form-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .field-label {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--ink-subtle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .field-opt {
+    font-weight: 400;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--ink-line-num);
+  }
+
+  .input, .select, .textarea {
+    width: 100%;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    line-height: 20px;
+    color: var(--ink-body);
+    background: var(--bg-page);
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    padding: 9px 12px;
+    outline: none;
+    transition: border-color 150ms ease;
+  }
+
+  .input:focus, .select:focus, .textarea:focus {
+    border-color: var(--ink-black);
+  }
+
+  .textarea {
+    resize: vertical;
+    min-height: 112px;
+  }
+
+  .textarea.mono, .input.mono {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+  }
+
+  .range-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 38px;
+  }
+
+  .range-input {
+    flex: 1;
+    accent-color: var(--ink-black);
+    cursor: pointer;
+  }
+
+  .range-val {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--ink-strong);
+    min-width: 24px;
+    text-align: right;
+  }
+
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+    font-size: 13.5px;
+    color: var(--ink-body);
+    padding: 4px 0;
+  }
+
+  .checkbox-row input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--ink-black);
+    cursor: pointer;
+  }
+
+  /* Glossary Key-Value Editor */
+  .glossary-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .glossary-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 32px;
+    gap: 8px;
+    align-items: center;
+  }
+
+  .btn-icon-sm {
+    width: 32px;
+    height: 32px;
+    border-radius: var(--radius-btn-sm);
+    border: 1px solid var(--border-light);
+    background: var(--bg-page);
+    color: var(--ink-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 150ms ease, color 150ms ease;
+  }
+
+  .btn-icon-sm:hover {
+    border-color: var(--ink-black);
+    color: var(--ink-black);
+  }
+
+  .btn-add-row {
+    align-self: flex-start;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-muted);
+    background: transparent;
+    border: 1px dashed var(--border-light);
+    border-radius: var(--radius-btn-sm);
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: border-color 150ms ease, color 150ms ease;
+  }
+
+  .btn-add-row:hover {
+    border-color: var(--ink-black);
+    color: var(--ink-black);
+  }
+
+  /* Action Bar */
+  .form-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 6px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-light);
+  }
+
+  .pill-btn {
+    height: 40px;
+    padding: 0 20px;
+    border-radius: var(--radius-pill);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    font-weight: 400;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, transform 100ms ease;
+  }
+
+  .pill-btn:active {
+    transform: translateY(1px);
+  }
+
+  .pill-primary {
+    background: var(--ink-black);
+    color: var(--bg-page);
+    border: 1px solid var(--ink-black);
+  }
+
+  .pill-primary:hover {
+    background: var(--border-dark);
+  }
+
+  .pill-primary:disabled {
+    opacity: 0.55;
+    cursor: wait;
+  }
+
+  .pill-outline {
+    background: var(--bg-page);
+    color: var(--ink-black);
+    border: 1px solid var(--ink-black);
+  }
+
+  .pill-outline:hover {
+    background: var(--ink-black);
+    color: var(--bg-page);
+  }
+
+  /* Right Pane: Result */
+  .pane-result {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+
+  /* Token Usage Bar */
+  .usage-bar {
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-card);
+    padding: 12px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .usage-metrics {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+  }
+
+  .usage-item {
+    display: flex;
+    align-items: baseline;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+
+  .usage-item .u-label {
+    color: var(--ink-subtle);
+    text-transform: uppercase;
+    font-size: 11px;
+  }
+
+  .usage-item .u-val {
+    color: var(--ink-strong);
+    font-weight: 700;
+  }
+
+  .view-toggle {
+    display: inline-flex;
+    background: var(--bg-capsule);
+    border-radius: var(--radius-btn-sm);
+    padding: 2px;
+  }
+
+  .view-toggle button {
+    border: none;
+    background: transparent;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--ink-muted);
+    padding: 4px 10px;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  .view-toggle button.active {
+    background: var(--bg-page);
+    color: var(--ink-strong);
+  }
+
+  /* Result Card */
+  .result-card {
+    background: var(--bg-card);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-card);
+    padding: 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 18px;
+    animation: fadeSettle 260ms ease-out;
+  }
+
+  @keyframes fadeSettle {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .result-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .result-label {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--ink-subtle);
+  }
+
+  .result-title {
+    font-size: 20px;
+    line-height: 26px;
+    font-weight: 700;
+    letter-spacing: -0.5px;
+    color: var(--ink-strong);
+  }
+
+  .result-prose {
+    font-size: 14.5px;
+    line-height: 23px;
+    color: var(--ink-body);
+    white-space: pre-wrap;
+  }
+
+  .result-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .result-list li {
+    position: relative;
+    padding-left: 16px;
+    font-size: 14px;
+    line-height: 21px;
+    color: var(--ink-body);
+  }
+
+  .result-list li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 9px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--ink-strong);
+  }
+
+  .tag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .tag {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--ink-strong);
+    background: var(--bg-capsule);
+    border-radius: var(--radius-btn-sm);
+    padding: 4px 10px;
+  }
+
+  .tag-dark {
+    background: var(--ink-black);
+    color: var(--bg-page);
+  }
+
+  .tag-ready {
+    background: #eefaf0;
+    color: #166534;
+    border: 1px solid #bbf7d0;
+  }
+
+  .tag-alert {
+    background: #fef2f2;
+    color: #991b1b;
+    border: 1px solid #fecaca;
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 12px;
+  }
+
+  .meta-box {
+    background: var(--bg-page);
+    border: 1px solid var(--border-light);
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .meta-val {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--ink-strong);
+  }
+
+  /* Dark Code Card (Signature Reference Component) */
+  .code-card {
+    background: var(--bg-dark);
+    border: 1px solid var(--border-dark);
+    border-radius: var(--radius-code);
+    padding: 18px 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .code-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .code-card-label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--ink-subtle);
+  }
+
+  .copy-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: var(--radius-btn-sm);
+    border: 1px solid var(--border-dark);
+    background: transparent;
+    color: var(--ink-subtle);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: border-color 150ms ease, color 150ms ease, background-color 150ms ease;
+  }
+
+  .copy-btn:hover {
+    border-color: var(--border-light);
+    color: var(--border-light);
+    background: var(--border-dark-hover);
+  }
+
+  .code-pre {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 20px;
+    color: #e5e5e5;
+    overflow-x: auto;
+    margin: 0;
+  }
+
+  .code-line {
+    display: flex;
+    gap: 12px;
+  }
+
+  .code-ln {
+    color: var(--ink-line-num);
+    min-width: 22px;
+    text-align: right;
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  .code-txt {
+    white-space: pre;
+  }
+
+  .syn-str { color: var(--syn-string); }
+  .syn-kw { color: var(--syn-keyword); }
+  .syn-num { color: var(--syn-number); }
+  .syn-null { color: var(--syn-null); }
+
+  /* Hidden utility */
+  .hidden {
+    display: none !important;
+  }
+
+  /* Responsive */
+  @media (max-width: 960px) {
+    .workbench {
+      grid-template-columns: 1fr;
+      padding: 16px;
+    }
+  }
+
+  @media (max-width: 680px) {
+    .topbar {
+      height: auto;
+      padding: 12px 14px;
+    }
+    .topbar-inner {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .topbar-meta {
+      width: 100%;
+      justify-content: flex-start;
+      gap: 10px;
+    }
+    .form-row {
+      grid-template-columns: 1fr;
+    }
+    .pane-request, .result-card {
+      padding: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Compact Top Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <circle cx="14" cy="14" r="10.5" stroke="#171717" stroke-width="6.5"/>
+        </svg>
+        <span class="brand-wordmark">AI <span>Utilities</span></span>
+      </div>
+
+      <div class="topbar-meta">
+        <div class="status-pill" title="FastAPI service readiness">
+          <span class="ready-dot" aria-hidden="true"></span>
+          <span>Ready</span>
+        </div>
+
+        <div class="model-readout" title="Active inference model">
+          <span>Model:</span>
+          <strong id="activeModelDisplay">opencode/deepseek-v4.1-flash-free</strong>
+        </div>
+
+        <label class="tenant-wrap">
+          <span class="tenant-label">Tenant ID</span>
+          <input id="tenantIdInput" class="tenant-input" type="text" placeholder="optional" autocomplete="off">
+        </label>
+      </div>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- Five Utility Capsules -->
+    <nav class="tool-nav" aria-label="AI Utilities">
+      <button class="tool-capsule active" data-tool="summarize" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="14" y2="12"/><line x1="4" y1="18" x2="18" y2="18"/></svg>
+        Summarize
+      </button>
+      <button class="tool-capsule" data-tool="translate" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
+        Translate
+      </button>
+      <button class="tool-capsule" data-tool="tone" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+        Tone Control
+      </button>
+      <button class="tool-capsule" data-tool="tickets" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+        Ticket Routing
+      </button>
+      <button class="tool-capsule" data-tool="code" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+        Code Assistant
+      </button>
+    </nav>
+
+    <!-- Workbench Frame -->
+    <section class="workbench" aria-live="polite">
+      <!-- Left: Request Form -->
+      <div class="pane-request">
+        <div class="pane-header">
+          <h1 class="pane-title" id="formTitle">Summarize</h1>
+          <span class="endpoint-tag" id="endpointBadge">POST /v1/summarize</span>
+        </div>
+
+        <form id="toolForm" class="form-stack">
+          <!-- Tool 1: Summarize -->
+          <div class="tool-fields" data-panel="summarize">
+            <div class="form-stack">
+              <div class="field">
+                <label class="field-label" for="sumText">Text</label>
+                <textarea id="sumText" class="textarea" rows="5" placeholder="Paste text to summarize...">Q3 engineering review: API latency dropped 34% after migrating the worker pool to async FastAPI handlers. However, webhook retries spiked during peak EU traffic due to missing exponential backoff. The infra team will ship jittered backoff by Friday and add p99 alerts to the billing pipeline. Legal also requested a 30-day retention cap on request logs before the October SOC 2 audit.</textarea>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="sumStyle">Style</label>
+                  <select id="sumStyle" class="select">
+                    <option value="brief">brief</option>
+                    <option value="detailed">detailed</option>
+                    <option value="executive" selected>executive</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="sumBullets">Max Bullet Points</label>
+                  <div class="range-wrap">
+                    <input id="sumBullets" class="range-input" type="range" min="1" max="15" value="4">
+                    <span id="sumBulletsVal" class="range-val">4</span>
+                  </div>
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input id="sumActions" type="checkbox" checked>
+                <span>Include action items</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tool 2: Translate -->
+          <div class="tool-fields hidden" data-panel="translate">
+            <div class="form-stack">
+              <div class="field">
+                <label class="field-label" for="trText">Text</label>
+                <textarea id="trText" class="textarea" rows="4" placeholder="Enter text to translate...">Your API key has been rotated. Update your FastAPI client headers before 23:59 UTC to avoid service interruption.</textarea>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="trTarget">Target Language</label>
+                  <input id="trTarget" class="input" type="text" value="German" placeholder="e.g. Spanish, Japanese">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="trSource">Source Language <span class="field-opt">optional</span></label>
+                  <input id="trSource" class="input" type="text" placeholder="auto-detect">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="trFormality">Formality</label>
+                  <select id="trFormality" class="select">
+                    <option value="auto">auto</option>
+                    <option value="formal" selected>formal</option>
+                    <option value="informal">informal</option>
+                  </select>
+                </div>
+                <div class="field" style="justify-content: flex-end;">
+                  <label class="checkbox-row">
+                    <input id="trPreserve" type="checkbox" checked>
+                    <span>Preserve formatting</span>
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <span class="field-label">Glossary <span class="field-opt">key → value</span></span>
+                <div id="glossaryList" class="glossary-list">
+                  <div class="glossary-row">
+                    <input class="input mono glossary-key" type="text" value="API key" placeholder="Source term">
+                    <input class="input mono glossary-val" type="text" value="API-Schlüssel" placeholder="Target term">
+                    <button type="button" class="btn-icon-sm remove-glossary" aria-label="Remove pair">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                </div>
+                <button type="button" id="addGlossaryBtn" class="btn-add-row">+ Add glossary pair</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tool 3: Tone Control -->
+          <div class="tool-fields hidden" data-panel="tone">
+            <div class="form-stack">
+              <div class="field">
+                <label class="field-label" for="toneText">Text</label>
+                <textarea id="toneText" class="textarea" rows="4" placeholder="Enter text to rewrite...">We can't ship the v2 export feature this week because the database migration broke staging and nobody tested the rollback script.</textarea>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="toneTarget">Target Tone</label>
+                  <select id="toneTarget" class="select">
+                    <option value="professional" selected>professional</option>
+                    <option value="friendly">friendly</option>
+                    <option value="formal">formal</option>
+                    <option value="casual">casual</option>
+                    <option value="persuasive">persuasive</option>
+                    <option value="empathetic">empathetic</option>
+                    <option value="direct">direct</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="toneMaxWords">Max Words <span class="field-opt">optional</span></label>
+                  <input id="toneMaxWords" class="input mono" type="number" min="10" max="5000" value="45" placeholder="e.g. 50">
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="toneAudience">Audience <span class="field-opt">optional</span></label>
+                <input id="toneAudience" class="input" type="text" value="Enterprise customers" placeholder="e.g. Executive leadership">
+              </div>
+              <label class="checkbox-row">
+                <input id="tonePreserve" type="checkbox" checked>
+                <span>Preserve facts</span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Tool 4: Ticket Routing -->
+          <div class="tool-fields hidden" data-panel="tickets">
+            <div class="form-stack">
+              <div class="field">
+                <label class="field-label" for="tkSubject">Subject</label>
+                <input id="tkSubject" class="input" type="text" value="401 Unauthorized on /v1/summarize after SSO renewal" placeholder="Ticket subject">
+              </div>
+              <div class="field">
+                <label class="field-label" for="tkBody">Body</label>
+                <textarea id="tkBody" class="textarea" rows="4" placeholder="Customer message...">Our production ingestion pipeline started returning 401 errors right after we rotated our SAML certificate this morning. Roughly 12k documents/hour are queued and we need this unblocked ASAP.</textarea>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="tkPlan">Customer Plan <span class="field-opt">optional</span></label>
+                  <input id="tkPlan" class="input" type="text" value="Enterprise Annual" placeholder="e.g. Pro, Enterprise">
+                </div>
+                <div class="field" style="justify-content: flex-end;">
+                  <label class="checkbox-row">
+                    <input id="tkEnterprise" type="checkbox" checked>
+                    <span>Enterprise customer</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tool 5: Code Assistant -->
+          <div class="tool-fields hidden" data-panel="code">
+            <div class="form-stack">
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="codeTask">Task</label>
+                  <select id="codeTask" class="select">
+                    <option value="generate">generate</option>
+                    <option value="explain">explain</option>
+                    <option value="debug" selected>debug</option>
+                    <option value="improve">improve</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="codeLang">Language</label>
+                  <input id="codeLang" class="input mono" type="text" value="python" placeholder="python, typescript...">
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="codeInstructions">Instructions</label>
+                <textarea id="codeInstructions" class="textarea" rows="2" placeholder="What should the assistant do?">Fix the FastAPI rate limiter middleware that blocks the event loop under concurrent requests.</textarea>
+              </div>
+              <div class="field">
+                <label class="field-label" for="codeExisting">Existing Code <span class="field-opt">optional</span></label>
+                <textarea id="codeExisting" class="textarea mono" rows="4" placeholder="Paste code...">async def check_rate_limit(tenant_id: str):
+    time.sleep(0.1)
+    return cache.get(tenant_id, 0) &lt; 100</textarea>
+              </div>
+              <div class="form-row">
+                <div class="field">
+                  <label class="field-label" for="codeError">Error Message <span class="field-opt">optional</span></label>
+                  <input id="codeError" class="input mono" type="text" value="TimeoutError: event loop stalled" placeholder="Stack trace or error">
+                </div>
+                <div class="field">
+                  <label class="field-label" for="codePyVer">Target Python <span class="field-opt">optional</span></label>
+                  <input id="codePyVer" class="input mono" type="text" value="3.12" placeholder="e.g. 3.12">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="button" id="clearBtn" class="pill-btn pill-outline">Clear</button>
+            <button type="submit" id="runBtn" class="pill-btn pill-primary">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+              <span id="runBtnLabel">Run Summarize</span>
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- Right: Result & Token Usage -->
+      <div class="pane-result">
+        <div class="usage-bar" aria-label="Token usage readout">
+          <div class="usage-metrics">
+            <div class="usage-item"><span class="u-label">Input</span><span class="u-val" id="tokIn">0</span></div>
+            <div class="usage-item"><span class="u-label">Output</span><span class="u-val" id="tokOut">0</span></div>
+            <div class="usage-item"><span class="u-label">Total</span><span class="u-val" id="tokTotal">0</span></div>
+            <div class="usage-item"><span class="u-label">Model</span><span class="u-val" id="tokModel">opencode/deepseek-v4.1-flash-free</span></div>
+          </div>
+          <div class="view-toggle" role="tablist">
+            <button type="button" id="viewFormatted" class="active" role="tab" aria-selected="true">Formatted</button>
+            <button type="button" id="viewJson" role="tab" aria-selected="false">JSON</button>
+          </div>
+        </div>
+
+        <div id="resultFormatted" class="result-card"></div>
+
+        <div id="resultJsonWrap" class="code-card hidden">
+          <div class="code-card-head">
+            <span class="code-card-label">JSON RESPONSE</span>
+            <button type="button" class="copy-btn" data-copy-target="json" aria-label="Copy JSON">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            </button>
+          </div>
+          <pre id="resultJsonPre" class="code-pre"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+<script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+from typing import cast
+
+from fastapi import Depends, Header, Request
+
+from app.ai_base import AIService
+from app.services.code_assistant import CodeAssistant
+from app.services.summarizer import Summarizer
+from app.services.ticket_router import TicketRouter
+from app.services.tone_controller import ToneController
+from app.services.translator import Translator
+from app.usage import UsageTracker
+
+
+def get_tenant_id(
+    request: Request,
+    x_tenant_id: str | None = Header(default=None),
+) -> str:
+    """Resolve caller tenant identifier from X-Tenant-ID header or client host."""
+    if x_tenant_id is not None and x_tenant_id.strip():
+        return x_tenant_id.strip()
+    if request.client is not None and request.client.host:
+        return request.client.host
+    return "anonymous"
+
+
+def get_usage_tracker(request: Request) -> UsageTracker:
+    """Return the application-scoped usage and rate-limit tracker."""
+    return cast(UsageTracker, request.app.state.usage_tracker)
+
+
+def enforce_tenant_limits(
+    tenant_id: str = Depends(get_tenant_id),
+    tracker: UsageTracker = Depends(get_usage_tracker),
+) -> str:
+    """Enforce per-tenant request rate limits and token quotas before invoking AI."""
+    tracker.check_limits(tenant_id)
+    return tenant_id
+
+
+def get_ai_service(request: Request) -> AIService:
+    """Return the application-scoped AIService implementation."""
+    return cast(AIService, request.app.state.ai_service)
+
+
+def get_summarizer(ai: AIService = Depends(get_ai_service)) -> Summarizer:
+    """Construct a Summarizer wired to the shared AIService."""
+    return Summarizer(ai)
+
+
+def get_translator(ai: AIService = Depends(get_ai_service)) -> Translator:
+    """Construct a Translator wired to the shared AIService."""
+    return Translator(ai)
+
+
+def get_tone_controller(ai: AIService = Depends(get_ai_service)) -> ToneController:
+    """Construct a ToneController wired to the shared AIService."""
+    return ToneController(ai)
+
+
+def get_ticket_router(ai: AIService = Depends(get_ai_service)) -> TicketRouter:
+    """Construct a TicketRouter wired to the shared AIService."""
+    return TicketRouter(ai)
+
+
+def get_code_assistant(ai: AIService = Depends(get_ai_service)) -> CodeAssistant:
+    """Construct a CodeAssistant wired to the shared AIService."""
+    return CodeAssistant(ai)
