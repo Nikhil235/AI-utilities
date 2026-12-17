@@ -2,10 +2,12 @@ import os
 import shutil
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.auth import ApiKeyEntry, parse_api_keys
 
 DEFAULT_WINDOWS_OPENCODE_CLI = (
     Path.home() / "AppData" / "Local" / "Programs" / "ai.opencode.desktop"
@@ -26,8 +28,9 @@ class Settings(BaseSettings):
     openrouter_base_url: str = "https://openrouter.ai/api/v1"
     openrouter_site_url: str = "http://localhost:8000"
     openrouter_app_name: str = "AI Utilities"
-    openrouter_max_retries: int = Field(default=2, ge=0, le=10)
-    openrouter_timeout_seconds: float = Field(default=60.0, gt=0)
+    # Defaults fit inside vercel.json maxDuration (60s): (1 retry + 1 attempt) * 25s + backoff.
+    openrouter_max_retries: int = Field(default=1, ge=0, le=10)
+    openrouter_timeout_seconds: float = Field(default=25.0, gt=0)
 
     # OpenCode CLI settings (local desktop/CLI free tier)
     opencode_cli_path: str | None = None
@@ -41,9 +44,20 @@ class Settings(BaseSettings):
     supadata_api_key: SecretStr | None = None
     youtube_proxy_url: SecretStr | None = None
 
+    # API key authentication: comma-separated "tenant:secret" entries or bare secrets
+    api_keys: SecretStr | None = None
+
+    # Optional Redis-compatible REST backend (Upstash / Vercel KV) for shared rate limits
+    upstash_redis_rest_url: str | None = None
+    upstash_redis_rest_token: SecretStr | None = None
+
     max_input_characters: int = Field(default=100_000, ge=100)
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    max_download_bytes: int = Field(default=10 * 1024 * 1024, ge=1024)
+    extractor_timeout_seconds: float = Field(default=15.0, gt=0)
     environment: str = "development"
     log_level: str = "INFO"
+    expose_docs: bool = False
     rate_limit_requests_per_minute: int = Field(default=60, ge=1)
     tenant_token_quota: int = Field(default=1_000_000, ge=1)
 
@@ -54,6 +68,54 @@ class Settings(BaseSettings):
         if not value.strip():
             raise ValueError("Model identifier cannot be blank")
         return value.strip()
+
+    @field_validator("api_keys")
+    @classmethod
+    def validate_api_keys(cls, value: SecretStr | None) -> SecretStr | None:
+        """Validate API key syntax eagerly so malformed keys fail at startup."""
+        raw = value.get_secret_value() if value is not None else None
+        parse_api_keys(raw)
+        return value
+
+    @model_validator(mode="after")
+    def validate_redis_configuration(self) -> Self:
+        """Require Upstash URL and token to be configured together."""
+        url = (self.upstash_redis_rest_url or "").strip()
+        token = (
+            self.upstash_redis_rest_token.get_secret_value().strip()
+            if self.upstash_redis_rest_token is not None
+            else ""
+        )
+        if bool(url) != bool(token):
+            raise ValueError(
+                "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be configured together"
+            )
+        return self
+
+    @property
+    def api_key_entries(self) -> tuple[ApiKeyEntry, ...]:
+        """Return parsed API key entries (empty when authentication is disabled)."""
+        raw = self.api_keys.get_secret_value() if self.api_keys is not None else None
+        return parse_api_keys(raw)
+
+    @property
+    def auth_enabled(self) -> bool:
+        """Return True when at least one API key is configured."""
+        return bool(self.api_key_entries)
+
+    @property
+    def redis_url(self) -> str | None:
+        """Return the trimmed Upstash REST URL when configured."""
+        stripped = (self.upstash_redis_rest_url or "").strip()
+        return stripped or None
+
+    @property
+    def redis_token(self) -> str | None:
+        """Return the trimmed Upstash REST token when configured."""
+        if self.upstash_redis_rest_token is None:
+            return None
+        stripped = self.upstash_redis_rest_token.get_secret_value().strip()
+        return stripped or None
 
     @property
     def active_provider(self) -> Literal["openrouter", "opencode"]:
@@ -74,6 +136,14 @@ class Settings(BaseSettings):
         if self.active_provider == "openrouter":
             return self.openrouter_model
         return self.opencode_model
+
+    def validate_runtime(self) -> None:
+        """Reject insecure production startup unless API keys are configured."""
+        if self.environment.strip().lower() == "production" and not self.auth_enabled:
+            raise ValueError(
+                "API_KEYS must be configured when ENVIRONMENT=production; set API_KEYS "
+                "or use ENVIRONMENT=development for local runs"
+            )
 
     def require_openrouter_api_key(self) -> str:
         """Return a non-blank OpenRouter API key or raise ValueError."""

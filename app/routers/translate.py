@@ -24,5 +24,5 @@ async def translate(
     """Translate text and return structured translation metadata with token usage."""
     ai_result = await translator.translate(request)
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "translate", usage)
+    await tracker.record(tenant_id, "translate", usage)
     return AIResponse(result=ai_result.data, usage=usage)

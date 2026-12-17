@@ -109,7 +109,8 @@ class OpenRouterService:
         self._client = client
         self._api_key = api_key
         self._model = model
-        self._endpoint = f"{base_url.rstrip('/')}/chat/completions"
+        self._base_url = base_url.rstrip("/")
+        self._endpoint = f"{self._base_url}/chat/completions"
         self._site_url = site_url
         self._app_name = app_name
         self._max_input_characters = max_input_characters
@@ -123,6 +124,22 @@ class OpenRouterService:
             "HTTP-Referer": self._site_url,
             "X-Title": self._app_name,
         }
+
+    async def check_health(self) -> tuple[bool, str]:
+        """Probe OpenRouter's key endpoint to verify credentials and reachability."""
+        try:
+            response = await self._client.get(
+                f"{self._base_url}/key",
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                timeout=5.0,
+            )
+        except httpx.HTTPError as exc:
+            return False, f"OpenRouter unreachable ({type(exc).__name__})"
+        if response.status_code == 200:
+            return True, "ok"
+        if response.status_code in {401, 403}:
+            return False, "OpenRouter authentication failed"
+        return False, f"OpenRouter returned HTTP {response.status_code}"
 
     def _build_payload(
         self,

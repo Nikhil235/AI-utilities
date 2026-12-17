@@ -1,4 +1,4 @@
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 from pydantic import BaseModel
 
@@ -26,9 +26,10 @@ class ErrorDetail(BaseModel):
 
     code: str
     message: str
+    details: list[dict[str, Any]] | None = None
 
 
 class ErrorEnvelope(BaseModel):
-    """Top-level error response envelope."""
+    """Top-level error response envelope returned for every API error."""
 
     error: ErrorDetail

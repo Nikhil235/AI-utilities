@@ -465,25 +465,25 @@ async def test_opencode_service_retry_succeeds_and_never_logs_raw_content(
     assert any(entry.get("event") == "ai_request_completed" for entry in logs)
 
 
-def test_usage_tracker_enforces_rate_limit_and_token_quota() -> None:
+async def test_usage_tracker_enforces_rate_limit_and_token_quota() -> None:
     now = 1000.0
     tracker = UsageTracker(requests_per_minute=2, token_quota=100, clock=lambda: now)
 
-    tracker.check_limits("tenant-a")
-    tracker.check_limits("tenant-a")
+    await tracker.check_limits("tenant-a")
+    await tracker.check_limits("tenant-a")
     with pytest.raises(QuotaExceededError) as rate_exc:
-        tracker.check_limits("tenant-a")
+        await tracker.check_limits("tenant-a")
     assert rate_exc.value.status_code == 429
     assert rate_exc.value.retry_after is not None
 
-    tracker.record(
+    await tracker.record(
         "tenant-a",
         "summarize",
         Usage(input_tokens=60, output_tokens=40, total_tokens=100, model=MODEL_ID),
     )
     now += 61.0
     with pytest.raises(QuotaExceededError) as quota_exc:
-        tracker.check_limits("tenant-a")
+        await tracker.check_limits("tenant-a")
     assert quota_exc.value.status_code == 429
 
 
@@ -507,14 +507,14 @@ def test_error_handler_envelope_and_retry_after_header(client: TestClient) -> No
     }
 
 
-def test_tenant_quota_enforced_through_api(client: TestClient) -> None:
+async def test_tenant_quota_enforced_through_api(client: TestClient) -> None:
     restricted_tracker = UsageTracker(requests_per_minute=1, token_quota=1_000)
     app.dependency_overrides[get_usage_tracker] = lambda: restricted_tracker
 
     payload = {"text": "This is a sufficiently long test document for summarization. " * 3}
     first = client.post("/v1/summarize", json=payload, headers={"X-Tenant-ID": "acme"})
     assert first.status_code == 200
-    assert restricted_tracker.get_tenant_usage("acme").total_tokens == 165
+    assert (await restricted_tracker.get_tenant_usage("acme")).total_tokens == 165
 
     second = client.post("/v1/summarize", json=payload, headers={"X-Tenant-ID": "acme"})
     assert second.status_code == 429

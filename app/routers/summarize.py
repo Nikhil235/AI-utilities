@@ -1,7 +1,13 @@
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 
-from app.dependencies import enforce_tenant_limits, get_summarizer, get_usage_tracker
-from app.exceptions import ContentExtractionError
+from app.config import Settings
+from app.dependencies import (
+    enforce_tenant_limits,
+    get_app_settings,
+    get_summarizer,
+    get_usage_tracker,
+)
+from app.exceptions import ContentExtractionError, InputTooLargeError
 from app.schemas.common import AIResponse
 from app.schemas.summarize import Summary, SummaryRequest, SummaryStyle
 from app.services.summarizer import Summarizer
@@ -25,7 +31,7 @@ async def summarize(
     """Summarize text or URL content and return structured summary data with token usage."""
     ai_result = await summarizer.summarize(request)
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "summarize", usage)
+    await tracker.record(tenant_id, "summarize", usage)
     return AIResponse(result=ai_result.data, usage=usage)
 
 
@@ -43,9 +49,14 @@ async def summarize_file(
     tenant_id: str = Depends(enforce_tenant_limits),
     tracker: UsageTracker = Depends(get_usage_tracker),
     summarizer: Summarizer = Depends(get_summarizer),
+    settings: Settings = Depends(get_app_settings),
 ) -> AIResponse[Summary]:
     """Extract text from an uploaded PDF file and return a structured summary."""
-    raw_bytes = await file.read()
+    raw_bytes = await file.read(settings.max_upload_bytes + 1)
+    if len(raw_bytes) > settings.max_upload_bytes:
+        raise InputTooLargeError(
+            f"Uploaded file exceeds the maximum allowed size of {settings.max_upload_bytes} bytes"
+        )
     if not raw_bytes:
         raise ContentExtractionError("Uploaded PDF file is empty")
 
@@ -66,5 +77,5 @@ async def summarize_file(
         include_action_items=include_action_items,
     )
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "summarize", usage)
+    await tracker.record(tenant_id, "summarize", usage)
     return AIResponse(result=ai_result.data, usage=usage)

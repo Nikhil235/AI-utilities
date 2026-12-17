@@ -3,15 +3,31 @@ class AIUtilityError(Exception):
 
     status_code: int = 500
     detail: str = "AI processing failed"
+    headers: dict[str, str] | None = None
 
-    def __init__(self, detail: str | None = None, *, retry_after: float | None = None) -> None:
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        retry_after: float | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.detail = detail or self.__class__.detail
         self.retry_after = retry_after
+        self.headers = headers if headers is not None else self.__class__.headers
         super().__init__(self.detail)
 
 
+class UnauthorizedError(AIUtilityError):
+    """Raised when an API key is missing or does not match a configured key."""
+
+    status_code = 401
+    detail = "Missing or invalid API key"
+    headers = {"WWW-Authenticate": "Bearer"}
+
+
 class InputTooLargeError(AIUtilityError):
-    """Raised when the user input exceeds the configured character limit."""
+    """Raised when the user input exceeds the configured character or byte limit."""
 
     status_code = 413
     detail = "Input exceeds the allowed size"

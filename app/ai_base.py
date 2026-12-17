@@ -47,6 +47,10 @@ class AIService(Protocol):
         """Run a structured completion and return validated Pydantic output with usage."""
         ...
 
+    async def check_health(self) -> tuple[bool, str]:
+        """Return (healthy, detail) describing provider reachability and configuration."""
+        ...
+
 
 def build_schema_system_prompt(system_prompt: str, response_model: type[BaseModel]) -> str:
     """Append strict JSON-only output instructions and JSON Schema to a system prompt."""

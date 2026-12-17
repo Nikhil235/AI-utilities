@@ -390,10 +390,14 @@
 
   function parseErrorPayload(status, json) {
     if (json && json.error) {
+      const details = Array.isArray(json.error.details) ? json.error.details : [];
+      const detailMessage = details.length
+        ? details.map((item) => `${item.location || 'input'}: ${item.message || 'Invalid value'}`).join('\n')
+        : '';
       return {
         status,
         code: json.error.code || 'APIError',
-        message: json.error.message || 'Request failed',
+        message: detailMessage || json.error.message || 'Request failed',
         raw: json,
       };
     }
@@ -492,6 +496,8 @@
     currentError = null;
 
     const tenantId = $('tenantIdInput').value.trim();
+    const apiKeyInput = $('apiKeyInput');
+    const apiKey = apiKeyInput ? apiKeyInput.value.trim() : '';
     const sumFileEl = $('sumFile');
     const selectedFile = activeTool === 'summarize' && sumFileEl && sumFileEl.files
       ? sumFileEl.files[0]
@@ -500,6 +506,11 @@
     let fetchUrl = TOOL_META[activeTool].path;
     const headers = {};
     if (tenantId) headers['X-Tenant-ID'] = tenantId;
+    if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
+    try {
+      if (apiKey) sessionStorage.setItem('aiu_api_key', apiKey);
+      else sessionStorage.removeItem('aiu_api_key');
+    } catch (_) {}
 
     let fetchBody;
     if (selectedFile) {
@@ -590,6 +601,11 @@
       $('runBtnLabel').textContent = origLabel;
     }
   });
+
+  try {
+    const savedKey = sessionStorage.getItem('aiu_api_key');
+    if (savedKey && $('apiKeyInput')) $('apiKeyInput').value = savedKey;
+  } catch (_) {}
 
   renderResult();
   refreshReadiness();

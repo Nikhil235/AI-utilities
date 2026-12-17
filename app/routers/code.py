@@ -24,5 +24,5 @@ async def assist_code(
     """Run the code assistant and return structured results with token usage."""
     ai_result = await code_assistant.assist(request)
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "code_assist", usage)
+    await tracker.record(tenant_id, "code_assist", usage)
     return AIResponse(result=ai_result.data, usage=usage)

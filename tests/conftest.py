@@ -52,6 +52,9 @@ class FakeOpenCodeService:
         )
         return self.result
 
+    async def check_health(self) -> tuple[bool, str]:
+        return True, "ok"
+
 
 class FakeSummarizer:
     """Fake Summarizer returning deterministic structured output."""
@@ -183,6 +186,10 @@ def _test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("OPENCODE_MODEL", "opencode/deepseek-v4.1-flash-free")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("VERCEL", raising=False)
+    monkeypatch.delenv("API_KEYS", raising=False)
+    monkeypatch.delenv("UPSTASH_REDIS_REST_URL", raising=False)
+    monkeypatch.delenv("UPSTASH_REDIS_REST_TOKEN", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()

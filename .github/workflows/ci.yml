@@ -5,16 +5,27 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+
     steps:
       - uses: actions/checkout@v4
 
       - uses: astral-sh/setup-uv@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
           enable-cache: true
+
+      - name: Verify lockfile is up to date
+        run: uv lock --check
 
       - name: Install dependencies
         run: uv sync --extra dev --frozen
@@ -25,5 +36,18 @@ jobs:
       - name: Type-check with mypy
         run: uv run mypy app tests
 
-      - name: Run unit and integration tests
-        run: uv run pytest -v
+      - name: Run unit and integration tests with coverage
+        run: uv run pytest -v --cov=app --cov-report=term-missing --cov-fail-under=80
+
+      - name: Audit dependencies for known vulnerabilities
+        run: |
+          uv export --frozen --no-dev --no-emit-project -o requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build container image
+        run: docker build -t ai-utilities:ci .

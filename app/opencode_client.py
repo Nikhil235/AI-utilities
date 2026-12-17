@@ -1,7 +1,9 @@
 import asyncio
 import json
+import shutil
 import tempfile
 import time
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
@@ -150,6 +152,12 @@ class OpenCodeService:
         self._max_retries = max_retries
         self._timeout_seconds = timeout_seconds
         self._retry_wait_base = retry_wait_base
+
+    async def check_health(self) -> tuple[bool, str]:
+        """Verify the configured OpenCode CLI executable exists on this host."""
+        if Path(self._cli_path).is_file() or shutil.which(self._cli_path) is not None:
+            return True, "ok"
+        return False, "OpenCode CLI executable not found"
 
     def _build_command(self) -> list[str]:
         """Build the argument vector for `opencode run`."""

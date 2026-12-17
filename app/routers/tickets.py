@@ -24,5 +24,5 @@ async def route_ticket(
     """Classify a support ticket and return routing details with token usage."""
     ai_result = await ticket_router.route(request)
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "ticket_route", usage)
+    await tracker.record(tenant_id, "ticket_route", usage)
     return AIResponse(result=ai_result.data, usage=usage)

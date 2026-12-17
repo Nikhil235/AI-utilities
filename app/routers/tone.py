@@ -24,5 +24,5 @@ async def rewrite_tone(
     """Rewrite text into the requested tone and return usage metrics."""
     ai_result = await tone_controller.rewrite(request)
     usage = ai_result.to_usage()
-    tracker.record(tenant_id, "tone", usage)
+    await tracker.record(tenant_id, "tone", usage)
     return AIResponse(result=ai_result.data, usage=usage)
