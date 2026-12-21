@@ -1,12 +1,19 @@
 import time
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from pydantic import BaseModel, ValidationError
 from tenacity import AsyncRetrying, RetryCallState, retry_if_exception_type, stop_after_attempt
 from tenacity.wait import wait_base
 
-from app.ai_base import AIResult, T, build_schema_system_prompt, extract_json_payload
+from app.ai_base import (
+    AIResult,
+    T,
+    build_schema_system_prompt,
+    build_strict_json_schema,
+    summarize_validation_errors,
+    validate_structured_output,
+)
 from app.exceptions import (
     InputTooLargeError,
     ModelOutputError,
@@ -19,6 +26,23 @@ from app.exceptions import (
 from app.logging import get_logger
 
 logger = get_logger(__name__)
+
+_ResponseFormatMode = Literal["json_schema", "json_object", "none"]
+_SCHEMA_FALLBACK_KEYWORDS = (
+    "response_format",
+    "json_schema",
+    "structured",
+    "schema",
+    "endpoint",
+    "provider",
+)
+_JSON_OBJECT_FALLBACK_KEYWORDS = (
+    "response_format",
+    "json_object",
+    "structured",
+    "endpoint",
+    "provider",
+)
 
 
 class _RetryableHTTPError(Exception):
@@ -78,16 +102,37 @@ def _extract_message_text(payload: dict[str, Any]) -> str:
     message = first.get("message")
     if not isinstance(message, dict):
         return ""
+    extracted = ""
     content = message.get("content")
     if isinstance(content, str):
-        return content
-    if isinstance(content, list):
+        extracted = content
+    elif isinstance(content, list):
         parts: list[str] = []
         for item in content:
             if isinstance(item, dict) and isinstance(item.get("text"), str):
                 parts.append(item["text"])
-        return "".join(parts)
-    return ""
+        extracted = "".join(parts)
+
+    if extracted.strip():
+        return extracted
+
+    for key in ("reasoning", "reasoning_content"):
+        fallback = message.get(key)
+        if isinstance(fallback, str) and fallback.strip():
+            return fallback
+    return extracted
+
+
+def _extract_finish_reason(payload: dict[str, Any]) -> str | None:
+    """Extract choices[0].finish_reason if present."""
+    choices = payload.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    reason = first.get("finish_reason")
+    return str(reason) if reason is not None else None
 
 
 class OpenRouterService:
@@ -148,22 +193,55 @@ class OpenRouterService:
         user_prompt: str,
         response_model: type[BaseModel],
         temperature: float,
-        include_response_format: bool,
+        response_format_mode: _ResponseFormatMode,
+        extra_system_note: str | None = None,
     ) -> dict[str, Any]:
+        system_content = build_schema_system_prompt(system_prompt, response_model)
+        if extra_system_note:
+            system_content = f"{system_content}\n\n{extra_system_note}"
         payload: dict[str, Any] = {
             "model": self._model,
             "messages": [
-                {
-                    "role": "system",
-                    "content": build_schema_system_prompt(system_prompt, response_model),
-                },
+                {"role": "system", "content": system_content},
                 {"role": "user", "content": user_prompt},
             ],
             "temperature": temperature,
         }
-        if include_response_format:
+        if response_format_mode == "json_schema":
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": response_model.__name__,
+                    "strict": True,
+                    "schema": build_strict_json_schema(response_model),
+                },
+            }
+        elif response_format_mode == "json_object":
             payload["response_format"] = {"type": "json_object"}
         return payload
+
+    def _next_response_format_mode(
+        self,
+        current_mode: _ResponseFormatMode,
+        status_code: int,
+        body_lower: str,
+    ) -> _ResponseFormatMode | None:
+        if status_code not in {400, 404}:
+            return None
+        if current_mode == "json_schema":
+            if "json_object" in body_lower and "json_schema" not in body_lower:
+                return "none"
+            if status_code == 404 or any(
+                keyword in body_lower for keyword in _SCHEMA_FALLBACK_KEYWORDS
+            ):
+                return "json_object"
+            return None
+        if current_mode == "json_object":
+            if status_code == 404 or any(
+                keyword in body_lower for keyword in _JSON_OBJECT_FALLBACK_KEYWORDS
+            ):
+                return "none"
+        return None
 
     async def _post_once(self, payload: dict[str, Any]) -> httpx.Response:
         response = await self._client.post(
@@ -177,30 +255,20 @@ class OpenRouterService:
             raise _NonRetryableHTTPError(response)
         return response
 
-    async def structured_completion(
+    async def _send_with_retries(
         self,
         *,
         system_prompt: str,
         user_prompt: str,
-        response_model: type[T],
-        temperature: float = 0.2,
-        utility: str = "unknown",
-    ) -> AIResult[T]:
-        """Execute a structured OpenRouter completion, validate JSON, and log metadata."""
-        if len(user_prompt) > self._max_input_characters:
-            logger.warning(
-                "ai_request_rejected",
-                utility=utility,
-                model=self._model,
-                input_length=len(user_prompt),
-                outcome="input_too_large",
-            )
-            raise InputTooLargeError()
-
-        started = time.perf_counter()
-        attempts = 1 + max(0, self._max_retries)
-        include_response_format = True
-
+        response_model: type[BaseModel],
+        temperature: float,
+        response_format_mode: _ResponseFormatMode,
+        extra_system_note: str | None,
+        attempts: int,
+        started: float,
+        utility: str,
+    ) -> tuple[httpx.Response, _ResponseFormatMode]:
+        mode = response_format_mode
         try:
             while True:
                 payload = self._build_payload(
@@ -208,7 +276,8 @@ class OpenRouterService:
                     user_prompt=user_prompt,
                     response_model=response_model,
                     temperature=temperature,
-                    include_response_format=include_response_format,
+                    response_format_mode=mode,
+                    extra_system_note=extra_system_note,
                 )
                 try:
                     async for attempt in AsyncRetrying(
@@ -221,15 +290,15 @@ class OpenRouterService:
                     ):
                         with attempt:
                             response = await self._post_once(payload)
-                    break
+                    return response, mode
                 except _NonRetryableHTTPError as exc:
-                    body_lower = exc.response.text.lower()
-                    if (
-                        exc.response.status_code == 400
-                        and include_response_format
-                        and ("response_format" in body_lower or "json_object" in body_lower)
-                    ):
-                        include_response_format = False
+                    next_mode = self._next_response_format_mode(
+                        mode,
+                        exc.response.status_code,
+                        exc.response.text.lower(),
+                    )
+                    if next_mode is not None:
+                        mode = next_mode
                         continue
                     raise
         except httpx.TimeoutException as exc:
@@ -312,19 +381,126 @@ class OpenRouterService:
             )
             raise UpstreamServiceError() from exc
 
-        latency_ms = round((time.perf_counter() - started) * 1000, 2)
-        try:
-            body = response.json()
-        except ValueError as exc:
-            raise ModelOutputError("OpenRouter returned non-JSON response") from exc
+    async def structured_completion(
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        response_model: type[T],
+        temperature: float = 0.2,
+        utility: str = "unknown",
+    ) -> AIResult[T]:
+        """Execute a structured OpenRouter completion, validate JSON, and log metadata."""
+        if len(user_prompt) > self._max_input_characters:
+            logger.warning(
+                "ai_request_rejected",
+                utility=utility,
+                model=self._model,
+                input_length=len(user_prompt),
+                outcome="input_too_large",
+            )
+            raise InputTooLargeError()
 
-        if not isinstance(body, dict):
-            raise ModelOutputError("OpenRouter returned invalid response payload")
+        started = time.perf_counter()
+        attempts = 1 + max(0, self._max_retries)
+        output_attempts = 1 + max(0, self._max_retries)
+        response_format_mode: _ResponseFormatMode = "json_schema"
+        attempt_temperature = temperature
+        extra_system_note: str | None = None
 
-        resolved_model = str(body.get("model") or self._model)
-        raw_text = _extract_message_text(body)
-        json_payload = extract_json_payload(raw_text)
-        if not json_payload.strip():
+        for output_attempt in range(1, output_attempts + 1):
+            response, response_format_mode = await self._send_with_retries(
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
+                response_model=response_model,
+                temperature=attempt_temperature,
+                response_format_mode=response_format_mode,
+                extra_system_note=extra_system_note,
+                attempts=attempts,
+                started=started,
+                utility=utility,
+            )
+
+            latency_ms = round((time.perf_counter() - started) * 1000, 2)
+            resolved_model = self._model
+            finish_reason: str | None = None
+            output_length = len(response.text)
+            validation_errors: list[str]
+            error_message: str
+            cause: Exception | None = None
+
+            try:
+                body = response.json()
+            except ValueError as exc:
+                validation_errors = ["non_json_response"]
+                error_message = "OpenRouter returned non-JSON response"
+                cause = exc
+            else:
+                if not isinstance(body, dict):
+                    validation_errors = ["invalid_payload"]
+                    error_message = "OpenRouter returned invalid response payload"
+                else:
+                    resolved_model = str(body.get("model") or self._model)
+                    raw_text = _extract_message_text(body)
+                    finish_reason = _extract_finish_reason(body)
+                    output_length = len(raw_text)
+                    if not raw_text.strip():
+                        validation_errors = ["empty_output"]
+                        error_message = "OpenRouter returned empty structured output"
+                    else:
+                        try:
+                            parsed = validate_structured_output(raw_text, response_model)
+                        except ValidationError as exc:
+                            validation_errors = summarize_validation_errors(exc)
+                            error_message = "OpenRouter returned invalid structured output"
+                            cause = exc
+                        else:
+                            usage_obj = body.get("usage")
+                            usage_dict = usage_obj if isinstance(usage_obj, dict) else {}
+                            input_tokens = int(usage_dict.get("prompt_tokens", 0) or 0)
+                            output_tokens = int(usage_dict.get("completion_tokens", 0) or 0)
+                            total_tokens = int(
+                                usage_dict.get("total_tokens") or (input_tokens + output_tokens)
+                            )
+
+                            logger.info(
+                                "ai_request_completed",
+                                utility=utility,
+                                model=resolved_model,
+                                latency_ms=latency_ms,
+                                input_tokens=input_tokens,
+                                output_tokens=output_tokens,
+                                total_tokens=total_tokens,
+                                outcome="success",
+                            )
+
+                            return AIResult(
+                                data=parsed,
+                                input_tokens=input_tokens,
+                                output_tokens=output_tokens,
+                                total_tokens=total_tokens,
+                                model=resolved_model,
+                            )
+
+            if output_attempt < output_attempts:
+                logger.warning(
+                    "ai_output_retry",
+                    utility=utility,
+                    model=resolved_model,
+                    attempt=output_attempt,
+                    finish_reason=finish_reason,
+                    output_length=output_length,
+                    validation_errors=validation_errors,
+                )
+                attempt_temperature = 0.0
+                joined_errors = ", ".join(validation_errors)
+                extra_system_note = (
+                    f"Previous output failed JSON schema validation ({joined_errors}). "
+                    "Respond ONLY with a single complete, valid raw JSON object matching "
+                    "the schema."
+                )
+                continue
+
             logger.error(
                 "ai_request_failed",
                 utility=utility,
@@ -332,45 +508,12 @@ class OpenRouterService:
                 latency_ms=latency_ms,
                 outcome="invalid_output",
                 error_code="ModelOutputError",
+                finish_reason=finish_reason,
+                output_length=output_length,
+                validation_errors=validation_errors,
             )
-            raise ModelOutputError("OpenRouter returned empty structured output")
+            if cause is not None:
+                raise ModelOutputError(error_message) from cause
+            raise ModelOutputError(error_message)
 
-        try:
-            parsed = response_model.model_validate_json(json_payload)
-        except ValidationError as exc:
-            logger.error(
-                "ai_request_failed",
-                utility=utility,
-                model=resolved_model,
-                latency_ms=latency_ms,
-                outcome="invalid_output",
-                error_code="ModelOutputError",
-            )
-            raise ModelOutputError("OpenRouter returned invalid structured output") from exc
-
-        usage_obj = body.get("usage")
-        usage_dict = usage_obj if isinstance(usage_obj, dict) else {}
-        input_tokens = int(usage_dict.get("prompt_tokens", 0) or 0)
-        output_tokens = int(usage_dict.get("completion_tokens", 0) or 0)
-        total_tokens = int(
-            usage_dict.get("total_tokens") or (input_tokens + output_tokens)
-        )
-
-        logger.info(
-            "ai_request_completed",
-            utility=utility,
-            model=resolved_model,
-            latency_ms=latency_ms,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens,
-            outcome="success",
-        )
-
-        return AIResult(
-            data=parsed,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            total_tokens=total_tokens,
-            model=resolved_model,
-        )
+        raise ModelOutputError("OpenRouter returned invalid structured output")

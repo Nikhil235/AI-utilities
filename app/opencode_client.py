@@ -9,7 +9,13 @@ from typing import Any
 from pydantic import BaseModel, ValidationError
 from tenacity import AsyncRetrying, retry_if_exception_type, stop_after_attempt, wait_exponential
 
-from app.ai_base import AIResult, T, build_schema_system_prompt, extract_json_payload
+from app.ai_base import (
+    AIResult,
+    T,
+    build_schema_system_prompt,
+    summarize_validation_errors,
+    validate_structured_output,
+)
 from app.exceptions import (
     AIUtilityError,
     InputTooLargeError,
@@ -305,8 +311,7 @@ class OpenCodeService:
             raise UpstreamServiceError() from exc
 
         latency_ms = round((time.perf_counter() - started) * 1000, 2)
-        payload = extract_json_payload(raw_text)
-        if not payload.strip():
+        if not raw_text.strip():
             logger.error(
                 "ai_request_failed",
                 utility=utility,
@@ -314,11 +319,12 @@ class OpenCodeService:
                 latency_ms=latency_ms,
                 outcome="invalid_output",
                 error_code="ModelOutputError",
+                output_length=len(raw_text),
             )
             raise ModelOutputError("OpenCode returned empty structured output")
 
         try:
-            parsed = response_model.model_validate_json(payload)
+            parsed = validate_structured_output(raw_text, response_model)
         except ValidationError as exc:
             logger.error(
                 "ai_request_failed",
@@ -327,6 +333,8 @@ class OpenCodeService:
                 latency_ms=latency_ms,
                 outcome="invalid_output",
                 error_code="ModelOutputError",
+                output_length=len(raw_text),
+                validation_errors=summarize_validation_errors(exc),
             )
             raise ModelOutputError("OpenCode returned invalid structured output") from exc
 

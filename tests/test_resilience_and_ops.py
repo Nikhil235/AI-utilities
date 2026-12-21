@@ -10,7 +10,12 @@ import structlog
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 
-from app.ai_base import AIResult
+from app.ai_base import (
+    AIResult,
+    build_strict_json_schema,
+    extract_json_payload,
+    validate_structured_output,
+)
 from app.config import Settings
 from app.dependencies import get_summarizer, get_usage_tracker
 from app.exceptions import (
@@ -28,6 +33,7 @@ from app.opencode_client import OpenCodeService
 from app.openrouter_client import OpenRouterService
 from app.schemas.common import Usage
 from app.schemas.summarize import Summary
+from app.schemas.tickets import Department, Priority, TicketClassification
 from app.usage import UsageTracker
 
 MODEL_ID = "opencode/deepseek-v4.1-flash-free"
@@ -542,3 +548,221 @@ def test_root_serves_ui_html(client: TestClient) -> None:
 
     js_response = client.get("/static/app.js")
     assert js_response.status_code == 200
+
+
+def _assert_strict_schema_clean(node: Any) -> None:
+    if isinstance(node, dict):
+        forbidden_keys = (
+            "$defs",
+            "$ref",
+            "default",
+            "title",
+            "maxItems",
+            "minItems",
+            "minimum",
+            "maximum",
+        )
+        for forbidden in forbidden_keys:
+            assert forbidden not in node
+        if "properties" in node:
+            assert node.get("additionalProperties") is False
+            assert node.get("required") == list(node["properties"].keys())
+            for prop_schema in node["properties"].values():
+                _assert_strict_schema_clean(prop_schema)
+        if "items" in node:
+            _assert_strict_schema_clean(node["items"])
+        if "anyOf" in node:
+            for option in node["anyOf"]:
+                _assert_strict_schema_clean(option)
+    elif isinstance(node, list):
+        for item in node:
+            _assert_strict_schema_clean(item)
+
+
+def test_extract_json_strict_schema_and_normalization() -> None:
+    # 1. Thinking block containing braces + prose around fenced JSON
+    raw_with_think = (
+        '<think>Consider {"draft": true} before answering.</think>\n'
+        "Here is the final answer:\n"
+        '```json\n{"value": "final"}\n```\n'
+        "Hope that helps!"
+    )
+    assert json.loads(extract_json_payload(raw_with_think)) == {"value": "final"}
+    assert validate_structured_output(raw_with_think, _DummyOutput).value == "final"
+
+    # 2. Single-key wrapper, null defaults, over-length list, percentage confidence
+    wrapped_summary = json.dumps(
+        {
+            "summary": {
+                "title": "Demo Video",
+                "summary": "Overview of the talk.",
+                "key_points": [f"Point {i}" for i in range(17)],
+                "action_items": None,
+                "topics": None,
+                "confidence": 85,
+            }
+        }
+    )
+    parsed_summary = validate_structured_output(wrapped_summary, Summary)
+    assert parsed_summary.title == "Demo Video"
+    assert len(parsed_summary.key_points) == 15
+    assert parsed_summary.action_items == []
+    assert parsed_summary.topics == []
+    assert parsed_summary.confidence == pytest.approx(0.85)
+
+    # 3. Null confidence falls back to default 1.0
+    null_conf_summary = json.dumps(
+        {
+            "title": "Title",
+            "summary": "Body",
+            "key_points": ["One"],
+            "confidence": None,
+        }
+    )
+    assert validate_structured_output(null_conf_summary, Summary).confidence == 1.0
+
+    # 4. StrEnum casing/spaces normalization for TicketClassification
+    ticket_json = json.dumps(
+        {
+            "department": "Technical Support",
+            "priority": "HIGH",
+            "category": "outage",
+            "confidence": 0.92,
+            "summary": "API is down",
+            "routing_rationale": "Production outage",
+            "suggested_first_response": "We are investigating.",
+            "escalation_required": True,
+        }
+    )
+    ticket = validate_structured_output(ticket_json, TicketClassification)
+    assert ticket.department is Department.TECHNICAL_SUPPORT
+    assert ticket.priority is Priority.HIGH
+
+    # 5. Strict JSON Schema generation
+    summary_schema = build_strict_json_schema(Summary)
+    ticket_schema = build_strict_json_schema(TicketClassification)
+    _assert_strict_schema_clean(summary_schema)
+    _assert_strict_schema_clean(ticket_schema)
+    assert "title" in summary_schema["properties"]
+    assert ticket_schema["properties"]["department"]["enum"] == [d.value for d in Department]
+    assert ticket_schema["properties"]["priority"]["enum"] == [p.value for p in Priority]
+    assert any(
+        opt == {"type": "null"} for opt in summary_schema["properties"]["source_url"]["anyOf"]
+    )
+
+
+async def test_openrouter_cascades_response_format_modes() -> None:
+    seen_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if len(seen_payloads) == 1:
+            return httpx.Response(
+                404,
+                json={"error": {"message": "No endpoints support json_schema"}},
+            )
+        if len(seen_payloads) == 2:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "response_format json_object unsupported"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "test/free-model",
+                "choices": [{"message": {"content": '{"value": "cascaded"}'}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = OpenRouterService(
+            client,
+            api_key="test-openrouter-key",
+            model=OPENROUTER_MODEL,
+            max_retries=0,
+        )
+        result = await service.structured_completion(
+            system_prompt="sys",
+            user_prompt="hello",
+            response_model=_DummyOutput,
+        )
+
+    assert len(seen_payloads) == 3
+    assert seen_payloads[0]["response_format"]["type"] == "json_schema"
+    assert seen_payloads[0]["response_format"]["json_schema"]["strict"] is True
+    assert seen_payloads[1]["response_format"] == {"type": "json_object"}
+    assert "response_format" not in seen_payloads[2]
+    assert result.data.value == "cascaded"
+
+
+async def test_openrouter_retries_invalid_output_and_falls_back_to_reasoning() -> None:
+    configure_logging("INFO")
+    seen_payloads: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        seen_payloads.append(body)
+        if len(seen_payloads) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "model": "liquid/lfm-3-1.7b:free",
+                    "choices": [
+                        {
+                            "finish_reason": "stop",
+                            "message": {"content": "Sorry, here is broken {json"},
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "google/gemma-3-27b-it:free",
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": "",
+                            "reasoning": '{"value": "from-reasoning"}',
+                        },
+                    }
+                ],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 6, "total_tokens": 18},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        service = OpenRouterService(
+            client,
+            api_key="test-secret-api-key",
+            model=OPENROUTER_MODEL,
+            max_retries=1,
+            retry_wait_base=0.0,
+        )
+        with structlog.testing.capture_logs() as logs:
+            result = await service.structured_completion(
+                system_prompt="SECRET_SYS_PROMPT",
+                user_prompt="SECRET_USER_DATA",
+                response_model=_DummyOutput,
+                temperature=0.4,
+                utility="summarize",
+            )
+
+    assert len(seen_payloads) == 2
+    assert seen_payloads[0]["temperature"] == 0.4
+    assert seen_payloads[1]["temperature"] == 0.0
+    assert "Previous output failed JSON schema validation" in (
+        seen_payloads[1]["messages"][0]["content"]
+    )
+    assert result.data.value == "from-reasoning"
+    assert result.model == "google/gemma-3-27b-it:free"
+
+    assert any(entry.get("event") == "ai_output_retry" for entry in logs)
+    serialized_logs = repr(logs)
+    assert "SECRET_SYS_PROMPT" not in serialized_logs
+    assert "SECRET_USER_DATA" not in serialized_logs
+    assert "test-secret-api-key" not in serialized_logs
+    assert "broken {json" not in serialized_logs
